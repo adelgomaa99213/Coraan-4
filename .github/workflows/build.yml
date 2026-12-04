@@ -27,7 +27,7 @@ jobs:
       - name: استرجاع آخر تقدّم محفوظ للصوت
         uses: actions/cache@v4
         with:
-          path: app/src/main/res/raw
+          path: QuranApp/app/src/main/res/raw
           key: audio-cache-${{ github.run_id }}
           restore-keys: |
             audio-cache-
@@ -41,7 +41,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: app/src/main/res/raw
+          path: QuranApp/app/src/main/res/raw
           key: audio-cache-${{ github.run_id }}
 
       - name: التأكد من اكتمال الصوت قبل البناء
@@ -54,14 +54,15 @@ jobs:
           gradle-version: '8.7'
 
       - name: بناء ملف APK
+        working-directory: ./QuranApp
         run: gradle assembleDebug
 
       - name: التأكد أن الصوت داخل الـ APK
         run: |
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -i "raw" || true
+          unzip -l QuranApp/app/build/outputs/apk/debug/app-debug.apk | grep -i "raw" || true
 
       - name: رفع ملف APK الجاهز للتحميل
         uses: actions/upload-artifact@v4
         with:
           name: QuranApp-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: QuranApp/app/build/outputs/apk/debug/app-debug.apk
