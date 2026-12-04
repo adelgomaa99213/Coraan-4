@@ -1,0 +1,119 @@
+name: Build QuranApp APK
+
+# تشغيل تلقائي عند كل رفع، أو تشغيل يدوي من تبويب Actions مع اختيار تضمين الصوت
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      with_audio:
+        description: "تضمين الصوت الكامل (6236 ملفاً) — يأخذ وقتاً طويلاً"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      # الرفع التلقائي = نسخة كاملة بالصوت | التشغيل اليدوي = حسب ما تختاره
+      WITH_AUDIO: ${{ github.event_name == 'push' || inputs.with_audio }}
+
+    steps:
+      - name: 1. سحب كود المشروع
+        uses: actions/checkout@v4
+
+      # المشروع يُرفع كملف QuranApp.zip في جذر المستودع
+      - name: 2. فك ضغط QuranApp.zip
+        run: |
+          if [ ! -f "QuranApp.zip" ]; then
+            echo "لا يوجد QuranApp.zip — سيُبنى المشروع من الملفات الموجودة في المستودع"
+            exit 0
+          fi
+          rm -rf _unz && mkdir -p _unz
+          unzip -q "QuranApp.zip" -d _unz
+          # الأرشيف قد يحتوي مجلد QuranApp أو ملفات المشروع مباشرة
+          SRC=_unz/QuranApp
+          [ -d "$SRC" ] || SRC=_unz
+          rsync -a --exclude '.github' "$SRC"/ .    # .github يبقى نسخة المستودع
+          rm -rf _unz
+          if [ ! -f settings.gradle.kts ]; then
+            echo "::error::لم أجد ملفات المشروع بعد فك الضغط — تأكد أن QuranApp.zip يحتوي المشروع كاملاً"
+            exit 1
+          fi
+          echo "تم فك الضغط: $(find app/src/main -type f | wc -l) ملفاً في app/src/main"
+
+      - name: 3. إعداد بيئة الجافا (JDK 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 4. تثبيت أداة تحويل الصوت (FFmpeg)
+        if: env.WITH_AUDIO == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl
+
+      # الكاش بمفتاح فريد لكل تشغيل + restore-keys: يُسترجع آخر تقدّم محفوظ حتى لو انقطع التشغيل السابق
+      - name: 5. استرجاع آخر تقدّم محفوظ للصوت
+        if: env.WITH_AUDIO == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: app/src/main/assets/audio
+          key: audio-husary-opus-18k-v2-${{ github.run_id }}
+          restore-keys: |
+            audio-husary-opus-18k-v2-
+
+      - name: 6. تحميل الصوت وتحويله إلى Opus (يكمل من حيث توقف)
+        if: env.WITH_AUDIO == 'true'
+        continue-on-error: true      # الفشل هنا لا يمنع حفظ ما تم تحميله
+        timeout-minutes: 180
+        run: bash tools/fetch_audio.sh
+
+      - name: 7. حفظ التقدّم في الكاش (يعمل دائماً حتى عند الفشل أو الإلغاء)
+        if: always() && env.WITH_AUDIO == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/src/main/assets/audio
+          key: audio-husary-opus-18k-v2-${{ github.run_id }}
+
+      - name: 8. التأكد من اكتمال الصوت قبل البناء
+        if: env.WITH_AUDIO == 'true'
+        run: |
+          N=$(find app/src/main/assets/audio -name '*.opus' 2>/dev/null | wc -l)
+          echo "ملفات opus: $N من 6236"
+          if [ "$N" -lt 6174 ]; then
+            echo "::error::الصوت غير مكتمل ($N). التقدّم محفوظ في الكاش — أعد تشغيل الـ workflow وسيكمل من حيث توقف."
+            exit 1
+          fi
+
+      # لا يوجد gradlew في المشروع، لذلك نثبّت Gradle 8.7 (المطلوب لـ AGP 8.5.2)
+      - name: 9. إعداد Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: 10. بناء ملف APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: 11. التأكد أن الصوت داخل الـ APK
+        if: env.WITH_AUDIO == 'true'
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          N=$(unzip -l "$APK" | grep -c 'assets/audio/.*\.opus' || true)
+          echo "opus داخل APK: $N"
+          if [ "$N" -lt 6174 ]; then
+            echo "::error::الصوت لم يُضمَّن في الـ APK ($N ملفاً)."
+            exit 1
+          fi
+
+      - name: 12. رفع ملف APK الجاهز للتحميل
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuranApp-${{ env.WITH_AUDIO == 'true' && 'Full-With-Audio' || 'Light-No-Audio' }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
