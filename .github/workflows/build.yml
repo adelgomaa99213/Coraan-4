@@ -27,7 +27,7 @@ jobs:
       - name: استرجاع آخر تقدّم محفوظ للصوت
         uses: actions/cache@v4
         with:
-          path: QuranApp/app/src/main/res/raw
+          path: "**/app/src/main/res/raw"
           key: audio-cache-${{ github.run_id }}
           restore-keys: |
             audio-cache-
@@ -41,7 +41,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: QuranApp/app/src/main/res/raw
+          path: "**/app/src/main/res/raw"
           key: audio-cache-${{ github.run_id }}
 
       - name: التأكد من اكتمال الصوت قبل البناء
@@ -54,15 +54,24 @@ jobs:
           gradle-version: '8.7'
 
       - name: بناء ملف APK
-        working-directory: ./QuranApp
-        run: gradle assembleDebug
+        run: |
+          PROJECT_DIR=$(find . -name "settings.gradle*" -exec dirname {} \; | head -n 1)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "❌ خطأ: لم يتم العثور على ملفات مشروع الأندرويد في المستودع! الملفات الموجودة حالياً هي:"
+            ls -la
+            exit 1
+          fi
+          echo "✅ تم العثور على المشروع في: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug
 
       - name: التأكد أن الصوت داخل الـ APK
         run: |
-          unzip -l QuranApp/app/build/outputs/apk/debug/app-debug.apk | grep -i "raw" || true
+          APK_FILE=$(find . -name "app-debug.apk" | head -n 1)
+          unzip -l "$APK_FILE" | grep -i "raw" || true
 
       - name: رفع ملف APK الجاهز للتحميل
         uses: actions/upload-artifact@v4
         with:
           name: QuranApp-APK
-          path: QuranApp/app/build/outputs/apk/debug/app-debug.apk
+          path: "**/app/build/outputs/apk/debug/app-debug.apk"
